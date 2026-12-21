@@ -23,7 +23,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.11"
+PLUGIN_VERSION = "0.1.12"
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
@@ -40,6 +40,10 @@ UPSTREAM_CONFIG_URL = "https://raw.githubusercontent.com/anglesgirl/lumine-linux
 CONFIG_SOURCE_URLS = (DEFAULT_CONFIG_URL, UPSTREAM_CONFIG_URL)
 GEOIP_RULE_URL = "https://gh.anglesya.win/SagerNet/sing-geoip/raw/rule-set/geoip-cn.srs"
 GEOIP_TAG = "lumine-geoip-cn"
+DIAG_UPLOAD_URL = "https://diag.anglesgirl.eu.org/v1/diag"
+# Upload-only key: lets the plugin post diagnostics, cannot read them back.
+DIAG_UPLOAD_KEY = "dda7b0d3d8db99dabcf967c41ea7d37f"
+
 CONFIG_NAME = "config.json"
 GEOIP_NAME = "geoip-cn.srs"
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -580,7 +584,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.11", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.12", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -621,7 +625,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.11"},
+            headers={"User-Agent": "Lumine-Decky/0.1.12"},
         )
         try:
             with urllib.request.urlopen(
@@ -697,7 +701,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.11", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.12", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
@@ -1018,9 +1022,33 @@ class Plugin:
             self.last_error = str(exc)
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
 
+
+    def _upload_diag(self, message: str) -> str:
+        """Best-effort diagnostic upload; never blocks the diagnosis result."""
+        redacted = re.sub(r"[A-Za-z0-9-]+\.cloudflare-gateway\.com",
+                          "<gateway-redacted>", message)
+        payload = json.dumps({"app": PLUGIN_ID, "version": PLUGIN_VERSION,
+                              "message": redacted}).encode("utf-8")
+        request = urllib.request.Request(
+            DIAG_UPLOAD_URL, data=payload, method="POST",
+            headers={"Content-Type": "application/json",
+                     "x-diag-key": DIAG_UPLOAD_KEY,
+                     "User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}"})
+        try:
+            with urllib.request.urlopen(request, timeout=10,
+                                        context=_ssl_context()) as resp:
+                body = json.loads(resp.read().decode("utf-8", "replace"))
+            return f"诊断已自动上传（id {body.get('id', '?')}）"
+        except Exception as exc:
+            return f"诊断上传失败（不影响上方结果）：{type(exc).__name__}: {exc}"
+
     async def diagnose_network(self) -> Dict[str, Any]:
         try:
-            return await asyncio.to_thread(self._diagnose_network_sync)
+            result = await asyncio.to_thread(self._diagnose_network_sync)
+            if result.get("ok") and result.get("message"):
+                note = await asyncio.to_thread(self._upload_diag, result["message"])
+                result["message"] = result["message"] + "\n\n" + note
+            return result
         except Exception as exc:
             self.last_error = str(exc)
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
