@@ -23,7 +23,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.13"
+PLUGIN_VERSION = "0.1.14"
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
@@ -40,7 +40,7 @@ UPSTREAM_CONFIG_URL = "https://raw.githubusercontent.com/anglesgirl/lumine-linux
 CONFIG_SOURCE_URLS = (DEFAULT_CONFIG_URL, UPSTREAM_CONFIG_URL)
 GEOIP_RULE_URL = "https://gh.anglesya.win/SagerNet/sing-geoip/raw/rule-set/geoip-cn.srs"
 GEOIP_TAG = "lumine-geoip-cn"
-DIAG_UPLOAD_URL = "https://diag.anglesgirl.eu.org/v1/diag"
+DIAG_UPLOAD_URL = "https://luminediag.anglesya.win/v1/diag"
 # Upload-only key: lets the plugin post diagnostics, cannot read them back.
 DIAG_UPLOAD_KEY = "dda7b0d3d8db99dabcf967c41ea7d37f"
 
@@ -584,7 +584,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.13", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.14", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -625,7 +625,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.13"},
+            headers={"User-Agent": "Lumine-Decky/0.1.14"},
         )
         try:
             with urllib.request.urlopen(
@@ -701,7 +701,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.13", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.14", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
