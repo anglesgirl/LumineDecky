@@ -23,7 +23,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.10"
+PLUGIN_VERSION = "0.1.11"
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
@@ -580,7 +580,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.10", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.11", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -621,7 +621,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.10"},
+            headers={"User-Agent": "Lumine-Decky/0.1.11"},
         )
         try:
             with urllib.request.urlopen(
@@ -697,7 +697,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.10", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.11", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)

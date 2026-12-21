@@ -121,6 +121,27 @@ const buttonStyle = {
     overflowWrap: "anywhere",
     cursor: "pointer",
 };
+function NavButton(props) {
+    const [focused, setFocused] = SP_REACT.useState(false);
+    return SP_JSX.jsx("button", { type: "button", autoFocus: props.autoFocus, tabIndex: 0,
+        style: { ...buttonStyle, opacity: props.disabled ? 0.7 : 1,
+            outline: focused ? "2px solid #1a9fff" : "none", outlineOffset: -2,
+            background: focused ? "rgba(26,159,255,0.35)" : buttonStyle.background },
+        disabled: props.disabled, onClick: props.onClick,
+        onFocus: () => setFocused(true), onBlur: () => setFocused(false),
+        children: props.children });
+}
+function panelKeyNav(e) {
+    const keys = ["ArrowDown","ArrowUp","ArrowRight","ArrowLeft"];
+    if (!keys.includes(e.key)) return;
+    const root = e.currentTarget;
+    const btns = Array.from(root.querySelectorAll("button:not([disabled])"));
+    if (!btns.length) return;
+    const i = btns.indexOf(document.activeElement);
+    const down = e.key === "ArrowDown" || e.key === "ArrowRight";
+    const next = i < 0 ? btns[0] : btns[(i + (down ? 1 : -1) + btns.length) % btns.length];
+    next.focus(); e.preventDefault();
+}
 function Content() {
     const [status, setStatus] = SP_REACT.useState({ ok: false, running: false });
     const [busy, setBusy] = SP_REACT.useState(false);
@@ -153,7 +174,7 @@ function Content() {
             setBusy(false);
         }
     };
-    return (SP_JSX.jsxs("div", { style: panelStyle, children: [SP_JSX.jsx("button", { type: "button", style: { ...buttonStyle, opacity: busy ? 0.7 : 1 }, disabled: busy, onClick: () => void runAction(status.running ? stopVpn : startVpn), children: busy ? "处理中…" : status.running ? "停止 Lumine" : "启动 Lumine" }), SP_JSX.jsx("button", { type: "button", style: { ...buttonStyle, opacity: busy ? 0.7 : 1 }, disabled: busy, onClick: () => void runAction(updateConfig), children: busy ? "处理中…" : "更新并检查规则" }), SP_JSX.jsx("button", { type: "button", style: { ...buttonStyle, opacity: busy ? 0.7 : 1 }, disabled: busy || !status.running, onClick: () => void runAction(diagnoseNetwork), children: busy ? "处理中…" : "对照诊断（3站点）" }), SP_JSX.jsx("button", { type: "button", style: { ...buttonStyle, opacity: busy ? 0.7 : 1 }, disabled: busy, onClick: () => void runAction(upgradePlugin), children: busy ? "处理中…" : "检查插件更新" }), SP_JSX.jsxs("div", { style: {
+    return (SP_JSX.jsxs("div", { style: panelStyle, onKeyDown: panelKeyNav, children: [SP_JSX.jsx(NavButton, { autoFocus: true, disabled: busy, onClick: () => void runAction(status.running ? stopVpn : startVpn), children: busy ? "处理中…" : status.running ? "停止 Lumine" : "启动 Lumine" }), SP_JSX.jsx(NavButton, { disabled: busy, onClick: () => void runAction(updateConfig), children: busy ? "处理中…" : "更新并检查规则" }), SP_JSX.jsx(NavButton, { disabled: busy || !status.running, onClick: () => void runAction(diagnoseNetwork), children: busy ? "处理中…" : "对照诊断（3站点）" }), SP_JSX.jsx(NavButton, { disabled: busy, onClick: () => void runAction(upgradePlugin), children: busy ? "处理中…" : "检查插件更新" }), SP_JSX.jsxs("div", { style: {
                     width: "100%",
                     maxWidth: "100%",
                     minWidth: 0,
