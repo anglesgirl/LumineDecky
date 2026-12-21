@@ -1,0 +1,36 @@
+services:
+  lumine-oracle-diag:
+    build: .
+    image: lumine-oracle-diag:local
+    restart: unless-stopped
+    environment:
+      DIAG_KEY: ${DIAG_KEY:?Set DIAG_KEY in your deployment environment}
+      DATA_DIR: /data
+      PORT: "8080"
+      CLEANUP_INTERVAL_SECONDS: "300"
+      REQUEST_TIMEOUT_SECONDS: "10"
+      MAX_CONCURRENT_REQUESTS: "16"
+      RATE_LIMIT_REQUESTS: "60"
+      RATE_LIMIT_WINDOW_SECONDS: "60"
+    expose:
+      - "8080"
+    volumes:
+      - diag_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=8m,noexec,nosuid,nodev
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_READ_SEARCH
+      - FOWNER
+      - SETUID
+      - SETGID
+    mem_limit: 128m
+    cpus: 0.50
+
+volumes:
+  diag_data:
