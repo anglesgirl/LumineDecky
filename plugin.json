@@ -1,0 +1,11 @@
+{
+  "name": "Lumine Linux",
+  "author": "anglesgirl",
+  "flags": ["root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["network", "vpn", "root"],
+    "description": "Game Mode controller for the user's Lumine sing-box TUN configuration.",
+    "image": "https://opengraph.githubassets.com/1/anglesgirl/lumine-linux"
+  }
+}
