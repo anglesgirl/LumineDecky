@@ -23,11 +23,11 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.14"
-UPDATE_MANIFEST_URLS = (
-    "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
-    "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
-)
+PLUGIN_VERSION = "0.1.15"
+# The API identifies the current stable release; every asset is fetched from
+# its explicit tag path, never from a releases/latest/download URL.
+UPDATE_RELEASE_API_URL = "https://api.github.com/repos/anglesgirl/LumineDecky/releases/latest"
+UPDATE_RELEASE_DOWNLOAD_ROOT = "https://github.com/anglesgirl/LumineDecky/releases/download"
 # SNI-blocked names get a decoy ClientHello (tls_spoof) before the real
 # one; plain label-boundary fragmentation is reassembled by some DPI.
 SPOOF_DOMAIN_SUFFIXES = [
@@ -581,10 +581,21 @@ class Plugin:
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
 
     @staticmethod
-    def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
+    def _download(
+        url: str,
+        limit: int = 8_000_000,
+        timeout: int = 25,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> bytes:
+        request_headers = {
+            "User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}",
+            "Accept": "application/json, application/octet-stream, */*",
+        }
+        if headers:
+            request_headers.update(headers)
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.14", "Accept": "application/json, application/octet-stream, */*"},
+            headers=request_headers,
         )
         try:
             with urllib.request.urlopen(
@@ -936,27 +947,74 @@ class Plugin:
         return tuple(parts)
 
     def _upgrade_plugin_sync(self) -> Dict[str, Any]:
-        manifest = None
-        errors: List[str] = []
-        for url in UPDATE_MANIFEST_URLS:
-            try:
-                manifest = json.loads(self._download(url, limit=100_000, timeout=20).decode("utf-8"))
-                break
-            except Exception as exc:
-                errors.append(f"{url}: {exc}")
-        if not isinstance(manifest, dict):
-            raise RuntimeError("检查插件更新失败：\n" + "\n".join(errors))
-        latest = str(manifest.get("version", "")).strip()
-        if not latest or self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
+        try:
+            release = json.loads(self._download(
+                UPDATE_RELEASE_API_URL,
+                limit=500_000,
+                timeout=25,
+                headers={"Accept": "application/vnd.github+json"},
+            ).decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(f"查询 GitHub Releases API 失败：{exc}") from exc
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            raise RuntimeError("GitHub Releases API 返回的稳定版本信息无效")
+        tag = str(release.get("tag_name", "")).strip()
+        match = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+        if not match:
+            raise RuntimeError(f"GitHub Releases API 返回了不支持的版本标签：{tag!r}")
+        latest = match.group(1)
+        if self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
             return {"ok": True, "running": self._is_running(),
                     "message": f"插件已是最新版 v{PLUGIN_VERSION}"}
-        zip_url = str(manifest.get("zip_url", "")).strip()
-        parsed = urllib.parse.urlparse(zip_url)
-        if parsed.scheme != "https" or parsed.hostname not in ("gh.anglesya.win", "github.com"):
-            raise RuntimeError(f"更新包地址不可信：{zip_url}")
-        data = self._download(zip_url, limit=80_000_000, timeout=180)
+
+        assets = release.get("assets")
+        if not isinstance(assets, list):
+            raise RuntimeError("GitHub Releases API 未返回版本资产列表")
+        assets_by_name: Dict[str, Dict[str, Any]] = {}
+        for asset in assets:
+            if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
+                continue
+            name = asset["name"]
+            if name in assets_by_name:
+                raise RuntimeError(f"GitHub Release 中存在重复资产：{name}")
+            assets_by_name[name] = asset
+
+        zip_name = f"LumineDecky-v{latest}.zip"
+        manifest_asset = assets_by_name.get("version.json")
+        zip_asset = assets_by_name.get(zip_name)
+        if not manifest_asset or not zip_asset:
+            raise RuntimeError(f"GitHub Release {tag} 缺少 version.json 或 {zip_name}")
+
+        def fixed_asset_url(asset: Dict[str, Any]) -> str:
+            name = str(asset.get("name", ""))
+            url = str(asset.get("browser_download_url", "")).strip()
+            parsed = urllib.parse.urlparse(url)
+            download_root = urllib.parse.urlparse(UPDATE_RELEASE_DOWNLOAD_ROOT)
+            expected_path = f"{download_root.path}/{tag}/{name}"
+            if (parsed.scheme != "https" or parsed.hostname != download_root.hostname
+                    or parsed.path != expected_path or parsed.query or parsed.fragment):
+                raise RuntimeError(f"GitHub Release 资产路径不符合固定版本路径：{url}")
+            return url
+
+        manifest_url = fixed_asset_url(manifest_asset)
+        zip_url = fixed_asset_url(zip_asset)
+        try:
+            manifest = json.loads(self._download(
+                manifest_url, limit=100_000, timeout=25
+            ).decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(f"读取版本清单失败 [{manifest_url}]：{exc}") from exc
+        if not isinstance(manifest, dict) or str(manifest.get("version", "")).strip() != latest:
+            raise RuntimeError("GitHub Release tag 与版本清单不一致，已放弃升级")
         expected_sha = str(manifest.get("sha256", "")).strip().lower()
-        if expected_sha and hashlib.sha256(data).hexdigest() != expected_sha:
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            raise RuntimeError("版本清单缺少有效 SHA256，已放弃升级")
+        api_digest = str(zip_asset.get("digest", "")).strip().lower()
+        if api_digest.startswith("sha256:") and api_digest[7:] != expected_sha:
+            raise RuntimeError("GitHub API 资产摘要与版本清单不一致，已放弃升级")
+
+        data = self._download(zip_url, limit=80_000_000, timeout=180)
+        if hashlib.sha256(data).hexdigest() != expected_sha:
             raise RuntimeError("更新包 SHA256 校验失败，已放弃升级")
         stage = os.path.join(self.runtime_dir, f"update-stage-{int(time.time())}")
         os.makedirs(stage, exist_ok=True)
