@@ -23,11 +23,11 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.15"
-# The API identifies the current stable release; every asset is fetched from
-# its explicit tag path, never from a releases/latest/download URL.
-UPDATE_RELEASE_API_URL = "https://api.github.com/repos/anglesgirl/LumineDecky/releases/latest"
-UPDATE_RELEASE_DOWNLOAD_ROOT = "https://github.com/anglesgirl/LumineDecky/releases/download"
+PLUGIN_VERSION = "0.1.16"
+UPDATE_MANIFEST_URLS = (
+    "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
+    "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
+)
 # SNI-blocked names get a decoy ClientHello (tls_spoof) before the real
 # one; plain label-boundary fragmentation is reassembled by some DPI.
 SPOOF_DOMAIN_SUFFIXES = [
@@ -35,12 +35,12 @@ SPOOF_DOMAIN_SUFFIXES = [
     "wikipedia.org", "wikimedia.org",
 ]
 SPOOF_DECOY_SNI = "www.microsoft.com"
-DEFAULT_CONFIG_URL = "https://gh.anglesya.win/anglesgirl/lumine-linux/raw/main/config.json"
-UPSTREAM_CONFIG_URL = "https://raw.githubusercontent.com/anglesgirl/lumine-linux/main/config.json"
+DEFAULT_CONFIG_URL = "https://gh.anglesya.win/anglesgirl/config/raw/main/config.json"
+UPSTREAM_CONFIG_URL = "https://raw.githubusercontent.com/anglesgirl/config/main/config.json"
 CONFIG_SOURCE_URLS = (DEFAULT_CONFIG_URL, UPSTREAM_CONFIG_URL)
 GEOIP_RULE_URL = "https://gh.anglesya.win/SagerNet/sing-geoip/raw/rule-set/geoip-cn.srs"
 GEOIP_TAG = "lumine-geoip-cn"
-DIAG_UPLOAD_URL = "https://luminediag.anglesya.win/v1/diag"
+DIAG_UPLOAD_URL = "https://diag.anglesgirl.eu.org/v1/diag"
 # Upload-only key: lets the plugin post diagnostics, cannot read them back.
 DIAG_UPLOAD_KEY = "dda7b0d3d8db99dabcf967c41ea7d37f"
 
@@ -123,6 +123,10 @@ class Plugin:
         self.pid_path = os.path.join(self.runtime_dir, "sing-box.pid")
         self.log_path = os.path.join(self.log_dir, "sing-box.log")
         self.binary_path = os.path.join(self.plugin_dir, "bin", "sing-box")
+        self.enimul_path = os.path.join(self.plugin_dir, "bin", "enimul")
+        self.enimul_pid_path = os.path.join(self.runtime_dir, "enimul.pid")
+        self.enimul_process: Optional[subprocess.Popen] = None
+        self.tun_config_path = os.path.join(self.runtime_dir, "tun.json")
         self.process: Optional[subprocess.Popen] = None
         self.version = "unknown"
         self.last_error = ""
@@ -138,6 +142,16 @@ class Plugin:
                          os.path.join(self.plugin_dir, GEOIP_NAME)) if os.path.isfile(c)),
             os.path.join(self.plugin_dir, "defaults", GEOIP_NAME),
         )
+        # Old versions stored a sing-box config here; Android Lumine config
+        # is enimul format. Replace anything that is not enimul format.
+        if os.path.exists(self.config_path):
+            try:
+                with open(self.config_path, encoding="utf-8") as _h:
+                    _old = json.load(_h)
+                if not (isinstance(_old, dict) and "domain_policies" in _old):
+                    os.unlink(self.config_path)
+            except Exception:
+                os.unlink(self.config_path)
         if not os.path.exists(self.config_path):
             if not os.path.isfile(bundled_config):
                 raise RuntimeError("缺少随插件提供的 config.json")
@@ -148,6 +162,8 @@ class Plugin:
             raise RuntimeError("找不到插件内的 sing-box 可执行文件")
         if not os.access(self.binary_path, os.X_OK):
             os.chmod(self.binary_path, 0o755)
+        if os.path.isfile(self.enimul_path) and not os.access(self.enimul_path, os.X_OK):
+            os.chmod(self.enimul_path, 0o755)
 
     async def _main(self) -> None:
         self._ensure_layout()
@@ -183,8 +199,14 @@ class Plugin:
         return (result.stdout.strip().splitlines() or ["unknown"])[0]
 
     def _normalize_config(self, config: Dict[str, Any], geoip_path: Optional[str] = None) -> Dict[str, Any]:
-        if not isinstance(config, dict) or not isinstance(config.get("inbounds"), list):
-            raise ValueError("配置不是有效的 sing-box JSON（缺少 inbounds）")
+        # Android Lumine (enimul) config is authoritative: pass through
+        # verbatim, only pin local listen ports. No invented rules.
+        if isinstance(config, dict) and "domain_policies" in config and "default_policy" in config:
+            result = json.loads(json.dumps(config))
+            result["socks5_address"] = "127.0.0.1:14514"
+            result["http_address"] = "127.0.0.1:14515"
+            return result
+        raise ValueError("配置不是安卓 Lumine (enimul) 格式，拒绝使用自创规则")
 
         result = json.loads(json.dumps(config))
         dns = result.setdefault("dns", {})
@@ -368,7 +390,34 @@ class Plugin:
             if os.path.exists(tmp_path):
                 os.unlink(tmp_path)
 
+    def _tun_config(self) -> Dict[str, Any]:
+        # sing-box only moves TUN traffic into enimul SOCKS; all policy
+        # (DNS, fragmentation, domain/ip policies) is enimul/Android config.
+        return {
+            "log": {"level": "info"},
+            "dns": {"servers": [{"type": "udp", "tag": "dns-out", "server": "223.5.5.5", "detour": "enimul"}],
+                    "final": "dns-out", "strategy": "prefer_ipv4"},
+            "inbounds": [{"type": "tun", "tag": "tun-in", "interface_name": "tun0",
+                          "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+                          "auto_route": True, "strict_route": True, "stack": "mixed"}],
+            "outbounds": [
+                {"type": "socks", "tag": "enimul", "server": "127.0.0.1", "server_port": 14514, "version": "5"},
+                {"type": "direct", "tag": "direct"},
+            ],
+            "route": {"rules": [
+                {"action": "sniff"},
+                {"protocol": "dns", "action": "hijack-dns"},
+                {"ip_is_private": True, "action": "route", "outbound": "direct"},
+            ], "final": "enimul", "auto_detect_interface": True},
+        }
+
     def _check_config(self, path: str) -> None:
+        with open(path, encoding="utf-8") as handle:
+            cfg = json.load(handle)
+        if not (isinstance(cfg, dict) and "domain_policies" in cfg):
+            raise ValueError("配置不是安卓 Lumine (enimul) 格式")
+        self._atomic_write_json(self.tun_config_path, self._tun_config())
+        path = self.tun_config_path
         result = subprocess.run(
             [self.binary_path, "check", "-c", path],
             cwd=self.plugin_dir,
@@ -385,7 +434,7 @@ class Plugin:
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as handle:
                 command_line = handle.read().replace(b"\x00", b" ").decode("utf-8", "replace")
-            return self.binary_path in command_line and self.config_path in command_line
+            return self.binary_path in command_line and (self.config_path in command_line or self.tun_config_path in command_line)
         except (OSError, ValueError):
             return False
 
@@ -446,10 +495,35 @@ class Plugin:
         self._normalize_current_config()
         self._check_config(self.config_path)
 
+        # Start enimul (Android Lumine core) first, wait for its SOCKS port.
+        if not os.path.isfile(self.enimul_path):
+            return {"ok": False, "running": False, "error": "找不到插件内的 enimul 可执行文件"}
+        elog = open(os.path.join(self.log_dir, "enimul.log"), "ab", buffering=0)
+        try:
+            self.enimul_process = subprocess.Popen(
+                [self.enimul_path, "-c", self.config_path],
+                cwd=self.plugin_dir, stdin=subprocess.DEVNULL,
+                stdout=elog, stderr=subprocess.STDOUT,
+                start_new_session=True, close_fds=True)
+        finally:
+            elog.close()
+        for _ in range(50):
+            if self.enimul_process.poll() is not None:
+                break
+            try:
+                with socket.create_connection(("127.0.0.1", 14514), 0.3):
+                    break
+            except OSError:
+                time.sleep(0.2)
+        if self.enimul_process.poll() is not None:
+            self.enimul_process = None
+            return {"ok": False, "running": False, "error": "enimul 启动后立即退出，查 enimul.log"}
+        with open(self.enimul_pid_path, "w", encoding="ascii") as handle:
+            handle.write(str(self.enimul_process.pid))
         log_handle = open(self.log_path, "ab", buffering=0)
         try:
             self.process = subprocess.Popen(
-                [self.binary_path, "run", "-c", self.config_path],
+                [self.binary_path, "run", "-c", self.tun_config_path],
                 cwd=self.plugin_dir,
                 stdin=subprocess.DEVNULL,
                 stdout=log_handle,
@@ -477,10 +551,34 @@ class Plugin:
         self.last_error = ""
         return {"ok": True, "running": True, "message": "Lumine 已启动"}
 
+    def _stop_enimul(self) -> None:
+        pid = None
+        if self.enimul_process is not None and self.enimul_process.poll() is None:
+            pid = self.enimul_process.pid
+        else:
+            try:
+                with open(self.enimul_pid_path, encoding="ascii") as handle:
+                    pid = int(handle.read().strip())
+                with open(f"/proc/{pid}/cmdline", "rb") as handle:
+                    if self.enimul_path not in handle.read().decode("utf-8", "replace"):
+                        pid = None
+            except (OSError, ValueError):
+                pid = None
+        if pid:
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                try: os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError: pass
+        self.enimul_process = None
+        try: os.unlink(self.enimul_pid_path)
+        except OSError: pass
+
     def _stop_sync(self) -> Dict[str, Any]:
         pid = self._active_pid()
         if pid is None:
             self.process = None
+            self._stop_enimul()
             return {"ok": True, "running": False, "message": "Lumine 已停止"}
 
         try:
@@ -522,6 +620,7 @@ class Plugin:
                 pass
 
         self.process = None
+        self._stop_enimul()
         try:
             os.unlink(self.pid_path)
         except OSError:
@@ -581,21 +680,10 @@ class Plugin:
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
 
     @staticmethod
-    def _download(
-        url: str,
-        limit: int = 8_000_000,
-        timeout: int = 25,
-        headers: Optional[Dict[str, str]] = None,
-    ) -> bytes:
-        request_headers = {
-            "User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}",
-            "Accept": "application/json, application/octet-stream, */*",
-        }
-        if headers:
-            request_headers.update(headers)
+    def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers=request_headers,
+            headers={"User-Agent": "Lumine-Decky/0.1.16", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -636,7 +724,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.14"},
+            headers={"User-Agent": "Lumine-Decky/0.1.16"},
         )
         try:
             with urllib.request.urlopen(
@@ -712,7 +800,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.14", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.16", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
@@ -900,7 +988,7 @@ class Plugin:
             return {
                 "ok": True,
                 "running": self._is_running(),
-                "message": "配置已更新并通过 sing-box 检查" + ("；运行中的服务已重启" if was_running else ""),
+                "message": "安卓 Lumine 配置已更新" + ("；运行中的服务已重启" if was_running else ""),
                 "geoip_updated": geoip_data is not None,
                 "note": source_note + geoip_note,
             }
@@ -947,74 +1035,27 @@ class Plugin:
         return tuple(parts)
 
     def _upgrade_plugin_sync(self) -> Dict[str, Any]:
-        try:
-            release = json.loads(self._download(
-                UPDATE_RELEASE_API_URL,
-                limit=500_000,
-                timeout=25,
-                headers={"Accept": "application/vnd.github+json"},
-            ).decode("utf-8"))
-        except Exception as exc:
-            raise RuntimeError(f"查询 GitHub Releases API 失败：{exc}") from exc
-        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
-            raise RuntimeError("GitHub Releases API 返回的稳定版本信息无效")
-        tag = str(release.get("tag_name", "")).strip()
-        match = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
-        if not match:
-            raise RuntimeError(f"GitHub Releases API 返回了不支持的版本标签：{tag!r}")
-        latest = match.group(1)
-        if self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
+        manifest = None
+        errors: List[str] = []
+        for url in UPDATE_MANIFEST_URLS:
+            try:
+                manifest = json.loads(self._download(url, limit=100_000, timeout=20).decode("utf-8"))
+                break
+            except Exception as exc:
+                errors.append(f"{url}: {exc}")
+        if not isinstance(manifest, dict):
+            raise RuntimeError("检查插件更新失败：\n" + "\n".join(errors))
+        latest = str(manifest.get("version", "")).strip()
+        if not latest or self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
             return {"ok": True, "running": self._is_running(),
                     "message": f"插件已是最新版 v{PLUGIN_VERSION}"}
-
-        assets = release.get("assets")
-        if not isinstance(assets, list):
-            raise RuntimeError("GitHub Releases API 未返回版本资产列表")
-        assets_by_name: Dict[str, Dict[str, Any]] = {}
-        for asset in assets:
-            if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
-                continue
-            name = asset["name"]
-            if name in assets_by_name:
-                raise RuntimeError(f"GitHub Release 中存在重复资产：{name}")
-            assets_by_name[name] = asset
-
-        zip_name = f"LumineDecky-v{latest}.zip"
-        manifest_asset = assets_by_name.get("version.json")
-        zip_asset = assets_by_name.get(zip_name)
-        if not manifest_asset or not zip_asset:
-            raise RuntimeError(f"GitHub Release {tag} 缺少 version.json 或 {zip_name}")
-
-        def fixed_asset_url(asset: Dict[str, Any]) -> str:
-            name = str(asset.get("name", ""))
-            url = str(asset.get("browser_download_url", "")).strip()
-            parsed = urllib.parse.urlparse(url)
-            download_root = urllib.parse.urlparse(UPDATE_RELEASE_DOWNLOAD_ROOT)
-            expected_path = f"{download_root.path}/{tag}/{name}"
-            if (parsed.scheme != "https" or parsed.hostname != download_root.hostname
-                    or parsed.path != expected_path or parsed.query or parsed.fragment):
-                raise RuntimeError(f"GitHub Release 资产路径不符合固定版本路径：{url}")
-            return url
-
-        manifest_url = fixed_asset_url(manifest_asset)
-        zip_url = fixed_asset_url(zip_asset)
-        try:
-            manifest = json.loads(self._download(
-                manifest_url, limit=100_000, timeout=25
-            ).decode("utf-8"))
-        except Exception as exc:
-            raise RuntimeError(f"读取版本清单失败 [{manifest_url}]：{exc}") from exc
-        if not isinstance(manifest, dict) or str(manifest.get("version", "")).strip() != latest:
-            raise RuntimeError("GitHub Release tag 与版本清单不一致，已放弃升级")
-        expected_sha = str(manifest.get("sha256", "")).strip().lower()
-        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
-            raise RuntimeError("版本清单缺少有效 SHA256，已放弃升级")
-        api_digest = str(zip_asset.get("digest", "")).strip().lower()
-        if api_digest.startswith("sha256:") and api_digest[7:] != expected_sha:
-            raise RuntimeError("GitHub API 资产摘要与版本清单不一致，已放弃升级")
-
+        zip_url = str(manifest.get("zip_url", "")).strip()
+        parsed = urllib.parse.urlparse(zip_url)
+        if parsed.scheme != "https" or parsed.hostname not in ("gh.anglesya.win", "github.com"):
+            raise RuntimeError(f"更新包地址不可信：{zip_url}")
         data = self._download(zip_url, limit=80_000_000, timeout=180)
-        if hashlib.sha256(data).hexdigest() != expected_sha:
+        expected_sha = str(manifest.get("sha256", "")).strip().lower()
+        if expected_sha and hashlib.sha256(data).hexdigest() != expected_sha:
             raise RuntimeError("更新包 SHA256 校验失败，已放弃升级")
         stage = os.path.join(self.runtime_dir, f"update-stage-{int(time.time())}")
         os.makedirs(stage, exist_ok=True)
