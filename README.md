@@ -1,6 +1,6 @@
 # Lumine Linux — Decky 插件
 
-这是面向 [anglesgirl/lumine-linux](https://github.com/anglesgirl/lumine-linux) 配置的 Steam Deck Decky 控制插件：在游戏模式中启动/停止 sing-box TUN，并可更新配置、GeoIP 规则和查看连接诊断。
+这是面向 [anglesgirl/lumine-linux](https://github.com/anglesgirl/lumine-linux) 配置的 Steam Deck Decky 控制插件：在游戏模式中启动/停止 SniShaper Linux 核心 TUN 网关，并可更新配置和查看连接诊断。v0.1.17 起去掉 sing-box 转发与 enimul，单核心 SniShaper CLI（自带站点组规则）；安卓 Lumine 配置更新时只把 Gateway DoH 注入其 DNS 节点。
 
 ## 路由与 DNS
 

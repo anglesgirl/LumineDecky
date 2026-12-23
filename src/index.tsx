@@ -125,7 +125,7 @@ function Content() {
           </div>
           <div>
             <b>核心：</b>
-            {status.version ?? "sing-box"}
+            {status.version ?? "SniShaper"}
           </div>
           <div>
             <b>插件：</b>v{status.plugin_version ?? "?"}
@@ -159,10 +159,8 @@ function Content() {
                 : "缺失"}
           </div>
           <div style={{ marginTop: 8, opacity: 0.8 }}>
-            大陆目的 IP 按 GeoIP 直连；保留 DNS HTTPS/SVCB 与
-            UDP/443，让应用自行协商 ECH/H3。sing-box 无法按 ECH/ALPN
-            动态分流，因此全局 TCP TLS
-            分片可能也作用于支持 ECH 的 TCP 会话。
+            SniShaper Linux 核心 + TUN 网关，规则用其自带站点组；
+            更新配置把安卓 Gateway DoH 注入 DNS 节点。
           </div>
           {notice ? <div style={{ marginTop: 8 }}>{notice}</div> : null}
           {status.error ? (

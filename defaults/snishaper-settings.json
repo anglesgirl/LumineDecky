@@ -1,0 +1,20 @@
+{
+ "listen_port": "8080",
+ "close_to_tray": false,
+ "auto_start": false,
+ "show_main_window_on_auto_start": true,
+ "auto_enable_proxy_on_auto_start": false,
+ "auto_enable_sysproxy_on_auto_start": true,
+ "auto_routing": {
+  "mode": "default"
+ },
+ "tun": {
+  "enabled": false,
+  "mtu": 9000,
+  "dns_hijack": true,
+  "auto_route": true
+ },
+ "language": "zh",
+ "theme": "dark",
+ "migration_enabled": true
+}

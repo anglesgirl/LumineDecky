@@ -1,7 +1,7 @@
 {
   "name": "lumine-decky",
-  "version": "0.1.16",
-  "description": "Decky Loader controller for the Lumine Linux sing-box TUN config",
+  "version": "0.1.17",
+  "description": "Decky Loader controller for SniShaper Linux core (TUN)",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
