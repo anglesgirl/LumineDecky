@@ -136,9 +136,27 @@ class Plugin:
                 raise RuntimeError("缺少随插件提供的 config.json")
             shutil.copy2(bundled_config, self.config_path)
         if not os.path.isfile(self.binary_path):
-            raise RuntimeError("找不到插件内的 snishaper 可执行文件")
+            self._download_core()
         if not os.access(self.binary_path, os.X_OK):
             os.chmod(self.binary_path, 0o755)
+
+    def _download_core(self) -> None:
+        # Store installs build from source without the bundled binary:
+        # fetch the pinned upstream SniShaper CLI release and verify sha256.
+        import hashlib, io, tarfile, urllib.request
+        url = "https://github.com/SnishaperTeam/SniShaper/releases/download/v1.30.3.3/snishaper-cli-linux-amd64.tar.gz"
+        expect = "5390c6404153207d4723213322577216157936c7c9f60ab951ad85c7c9dbcbfa"
+        with urllib.request.urlopen(url, timeout=120) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != expect:
+            raise RuntimeError("snishaper core sha256 mismatch")
+        os.makedirs(os.path.dirname(self.binary_path), exist_ok=True)
+        with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+            member = next(m for m in tf.getmembers() if m.isfile() and os.path.basename(m.name) == "snishaper")
+            src = tf.extractfile(member)
+            with open(self.binary_path, "wb") as out:
+                shutil.copyfileobj(src, out)
+        os.chmod(self.binary_path, 0o755)
 
     async def _main(self) -> None:
         self._ensure_layout()
