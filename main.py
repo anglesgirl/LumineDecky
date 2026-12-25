@@ -1,4 +1,6 @@
 import asyncio
+import glob
+import pwd
 import hashlib
 import io
 import http.client
@@ -23,7 +25,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.17"
+PLUGIN_VERSION = "0.1.19"
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
@@ -318,6 +320,87 @@ class Plugin:
         if self._cap_net_admin_available() is False:
             raise RuntimeError("Decky 后端缺少 CAP_NET_ADMIN，无法创建 TUN 接口。")
 
+
+    def _ensure_ca_trusted(self) -> str:
+        """SniShaper mitm groups (google/wikipedia/...) terminate TLS with
+        its own CA; clients reject it until the CA is trusted. Install to
+        the system store (core `ca install`, Arch anchors+extract-compat)
+        and into browser NSS DBs (Chrome/Chromium/Brave/Firefox, native
+        and Flatpak), which do not read the system store. Best-effort:
+        failures are reported, never block TUN start."""
+        notes = []
+        try:
+            r = self._snishaper("ca", "install", timeout=60)
+            out = (r.stdout + r.stderr).strip()
+            notes.append("系统CA:" + ("已装" if r.returncode == 0 else out[-120:]))
+        except Exception as exc:
+            notes.append(f"系统CA失败:{exc}")
+        ca_pem = os.path.join(self.snishaper_home, ".config", "snishaper",
+                              "cert", "ca.crt")
+        certutil = shutil.which("certutil")
+        if not certutil or not os.path.isfile(ca_pem):
+            notes.append("浏览器CA:无certutil或CA文件,跳过")
+            return "; ".join(notes)
+        imported = 0
+        for home in sorted(glob.glob("/home/*")):
+            if not os.path.isdir(home):
+                continue
+            try:
+                owner = pwd.getpwuid(os.stat(home).st_uid)
+            except Exception:
+                continue
+            db_dirs = [os.path.join(home, ".pki", "nssdb")]
+            for app in ("com.google.Chrome", "org.chromium.Chromium",
+                        "com.brave.Browser", "com.microsoft.Edge"):
+                db_dirs.append(os.path.join(home, ".var", "app", app,
+                                            ".pki", "nssdb"))
+            for prof_root in (os.path.join(home, ".mozilla", "firefox"),
+                              os.path.join(home, ".var", "app",
+                                           "org.mozilla.firefox",
+                                           ".mozilla", "firefox")):
+                db_dirs += [d for d in glob.glob(os.path.join(prof_root, "*"))
+                            if os.path.isfile(os.path.join(d, "cert9.db"))]
+            for db in db_dirs:
+                parent = os.path.dirname(db)
+                # Only touch browsers that exist: native ~/.pki always ok
+                # to create, Flatpak/Firefox dirs must already be there.
+                if ".var" in db and ".pki" in db:
+                    if not os.path.isdir(os.path.dirname(parent)):
+                        continue
+                try:
+                    os.makedirs(db, exist_ok=True)
+                    if not os.path.isfile(os.path.join(db, "cert9.db")):
+                        subprocess.run([certutil, "-N", "-d", f"sql:{db}",
+                                        "--empty-password"],
+                                       capture_output=True, timeout=15)
+                    listed = subprocess.run(
+                        [certutil, "-L", "-d", f"sql:{db}", "-n",
+                         "SniShaper CA"], capture_output=True, text=True,
+                        timeout=15)
+                    if listed.returncode != 0:
+                        add = subprocess.run(
+                            [certutil, "-A", "-d", f"sql:{db}", "-n",
+                             "SniShaper CA", "-t", "C,,", "-i", ca_pem],
+                            capture_output=True, text=True, timeout=15)
+                        if add.returncode == 0:
+                            imported += 1
+                    for root, dirs, files in os.walk(db):
+                        for name in dirs + files:
+                            try:
+                                os.chown(os.path.join(root, name),
+                                         owner.pw_uid, owner.pw_gid)
+                            except OSError:
+                                pass
+                    try:
+                        os.chown(db, owner.pw_uid, owner.pw_gid)
+                        os.chown(parent, owner.pw_uid, owner.pw_gid)
+                    except OSError:
+                        pass
+                except Exception:
+                    continue
+        notes.append(f"浏览器CA:新导入{imported}个证书库")
+        return "; ".join(notes)
+
     def _start_sync(self) -> Dict[str, Any]:
         self._ensure_layout()
         if self._is_running():
@@ -325,6 +408,7 @@ class Plugin:
         self._check_startup_environment()
         self._normalize_current_config()
         self._check_config(self.config_path)
+        ca_note = self._ensure_ca_trusted()
         for args in (("start",), ("proxy", "on"), ("tun", "on")):
             r = self._snishaper(*args, timeout=45)
             out = (r.stdout + r.stderr).strip()
@@ -341,7 +425,7 @@ class Plugin:
             self.last_error = tail or "SniShaper TUN 未起来"
             return {"ok": False, "running": False, "error": self.last_error}
         self.last_error = ""
-        return {"ok": True, "running": True, "message": "Lumine 已启动（SniShaper TUN）"}
+        return {"ok": True, "running": True, "message": f"Lumine 已启动（SniShaper TUN）；{ca_note}"}
 
     def _stop_sync(self) -> Dict[str, Any]:
         try:
@@ -406,7 +490,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.17", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.19", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -447,7 +531,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.17"},
+            headers={"User-Agent": "Lumine-Decky/0.1.19"},
         )
         try:
             with urllib.request.urlopen(
@@ -503,7 +587,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.17", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.19", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
