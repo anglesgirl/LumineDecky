@@ -724,7 +724,10 @@
    "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "nat64_enabled": false
+   "nat64_enabled": false,
+   "quic": {
+    "fragment_crypto": true
+   }
   },
   {
    "id": "sg-1771319670672-50",
@@ -1675,7 +1678,10 @@
    "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "nat64_enabled": false
+   "nat64_enabled": false,
+   "quic": {
+    "fragment_crypto": true
+   }
   },
   {
    "id": "1773045366962644100",
@@ -1738,7 +1744,10 @@
    "cert_verify": {},
    "website": "steam",
    "enabled": true,
-   "nat64_enabled": false
+   "nat64_enabled": false,
+   "quic": {
+    "fragment_crypto": true
+   }
   },
   {
    "id": "1773135933462451200",
@@ -1936,7 +1945,10 @@
    "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "nat64_enabled": false
+   "nat64_enabled": false,
+   "quic": {
+    "fragment_crypto": true
+   }
   },
   {
    "id": "1774782086542746000",
@@ -2058,7 +2070,10 @@
    "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "nat64_enabled": false
+   "nat64_enabled": false,
+   "quic": {
+    "fragment_crypto": true
+   }
   },
   {
    "id": "1776158640034895300",

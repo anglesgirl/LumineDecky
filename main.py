@@ -159,8 +159,8 @@ class Plugin:
         # Store installs build from source without the bundled binary:
         # fetch the pinned upstream SniShaper CLI release and verify sha256.
         import hashlib, io, tarfile, urllib.request
-        url = "https://github.com/SnishaperTeam/SniShaper/releases/download/v1.30.3.3/snishaper-cli-linux-amd64.tar.gz"
-        expect = "5390c6404153207d4723213322577216157936c7c9f60ab951ad85c7c9dbcbfa"
+        url = "https://github.com/SnishaperTeam/SniShaper/releases/download/v1.31.0-beta.2/snishaper-cli-linux-amd64.tar.gz"
+        expect = "85350753760831d897ffdceda66b95eea03a98b01c9d7277ebe6f8162e71f009"
         with urllib.request.urlopen(url, timeout=120) as r:
             data = r.read()
         if hashlib.sha256(data).hexdigest() != expect:
@@ -367,6 +367,12 @@ class Plugin:
                     "cert_verify": {"mode": "strict_real"}}
             rules["dns_nodes"] = [node] + [n for n in nodes if n.get("id") != "cf-gateway"]
         self._atomic_write_json(rules_path, rules)
+        # Core 1.31 portable layout: config/rules live beside the binary
+        # (bin/config, bin/rules); write there too or it migrates stale
+        # HOME copies / generates upstream defaults (mitm youtube etc).
+        bin_dir = os.path.dirname(self.binary_path)
+        self._atomic_write_json(os.path.join(bin_dir, "config", "settings.json"), settings)
+        self._atomic_write_json(os.path.join(bin_dir, "rules", "config.json"), rules)
 
     def _check_config(self, path: str) -> None:
         with open(path, encoding="utf-8") as handle:
