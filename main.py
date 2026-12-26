@@ -26,9 +26,15 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.20"
+PLUGIN_VERSION = "0.1.21"
+# The mirror (EdgeOne) can serve a stale cached manifest from one URL
+# while another URL is already fresh, and cache-busting query strings /
+# no-cache headers do not bypass it. So check several manifest sources
+# and take the highest version seen; one stale cache must not mask a
+# newer release.
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
+    "https://gh.anglesya.win/anglesgirl/LumineDecky/raw/main/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
 )
 DEFAULT_CONFIG_URL = "https://gh.anglesya.win/anglesgirl/config/raw/main/config.json"
@@ -601,7 +607,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.20", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.21", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -642,7 +648,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.20"},
+            headers={"User-Agent": "Lumine-Decky/0.1.21"},
         )
         try:
             with urllib.request.urlopen(
@@ -698,7 +704,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.20", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.21", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
@@ -869,16 +875,31 @@ class Plugin:
         errors: List[str] = []
         for url in UPDATE_MANIFEST_URLS:
             try:
-                manifest = json.loads(self._download(url, limit=100_000, timeout=20).decode("utf-8"))
-                break
+                candidate = json.loads(
+                    self._download(url, limit=100_000, timeout=15).decode("utf-8"))
             except Exception as exc:
                 errors.append(f"{url}: {exc}")
+                continue
+            if not isinstance(candidate, dict):
+                errors.append(f"{url}: 清单不是 JSON 对象")
+                continue
+            if manifest is None or self._version_tuple(
+                    str(candidate.get("version", ""))) > self._version_tuple(
+                    str(manifest.get("version", ""))):
+                manifest = candidate
+            # A source already showing a newer release is enough; only
+            # keep probing the remaining sources while every answer so
+            # far is <= current (a stale mirror cache looks exactly
+            # like "already latest").
+            if self._version_tuple(str(manifest.get("version", ""))) > \
+                    self._version_tuple(PLUGIN_VERSION):
+                break
         if not isinstance(manifest, dict):
             raise RuntimeError("检查插件更新失败：\n" + "\n".join(errors))
         latest = str(manifest.get("version", "")).strip()
         if not latest or self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
             return {"ok": True, "running": self._is_running(),
-                    "message": f"插件已是最新版 v{PLUGIN_VERSION}"}
+                    "message": f"插件已是最新版 v{PLUGIN_VERSION}（清单 v{latest or '?'}）"}
         zip_url = str(manifest.get("zip_url", "")).strip()
         parsed = urllib.parse.urlparse(zip_url)
         if parsed.scheme != "https" or parsed.hostname not in ("gh.anglesya.win", "github.com"):
