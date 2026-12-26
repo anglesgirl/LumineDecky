@@ -14,6 +14,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -25,7 +26,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.19"
+PLUGIN_VERSION = "0.1.20"
 UPDATE_MANIFEST_URLS = (
     "https://gh.anglesya.win/anglesgirl/LumineDecky/releases/latest/download/version.json",
     "https://github.com/anglesgirl/LumineDecky/releases/latest/download/version.json",
@@ -116,6 +117,11 @@ class Plugin:
         self.process: Optional[subprocess.Popen] = None
         self.version = "unknown"
         self.last_error = ""
+        self.plugin_settings_path = os.path.join(self.settings_dir, "plugin-settings.json")
+        self._service_lock = threading.Lock()
+        self._autostart_task: Optional[asyncio.Task] = None
+        self._unloading = False
+        self.autostart_note = ""
         self._ensure_layout()
 
     def _ensure_layout(self) -> None:
@@ -160,6 +166,66 @@ class Plugin:
                 shutil.copyfileobj(src, out)
         os.chmod(self.binary_path, 0o755)
 
+    def _load_plugin_settings(self) -> Dict[str, Any]:
+        try:
+            with open(self.plugin_settings_path, encoding="utf-8") as handle:
+                data = json.load(handle)
+            if isinstance(data, dict):
+                return {"autostart": bool(data.get("autostart")),
+                        "last_running": bool(data.get("last_running"))}
+        except Exception:
+            pass
+        return {"autostart": False, "last_running": False}
+
+    def _save_plugin_settings(self, **updates: Any) -> Dict[str, Any]:
+        settings = self._load_plugin_settings()
+        settings.update(updates)
+        self._atomic_write_json(self.plugin_settings_path, settings)
+        return settings
+
+    def _record_service_state(self, running: bool) -> None:
+        # Only explicit user start/stop (and toggling autostart) records
+        # state. Internal stops (plugin unload, config update, upgrade)
+        # must not overwrite it, or boot restore would never fire.
+        try:
+            self._save_plugin_settings(last_running=bool(running))
+        except Exception as exc:
+            decky.logger.error("Could not record service state: %s", exc)
+
+    def _maybe_autostart_sync(self) -> None:
+        # Boot / plugin-load restore: only when the toggle is on and the
+        # service was running last time. Retries cover network not being
+        # up yet right after boot; a manual stop in between (which flips
+        # last_running) cancels further attempts. Failure keeps
+        # last_running=True so the next boot tries again, and is visible
+        # via autostart_note/last_error instead of failing silently.
+        for attempt in range(1, 4):
+            if self._unloading:
+                return
+            settings = self._load_plugin_settings()
+            if not (settings["autostart"] and settings["last_running"]):
+                self.autostart_note = "开机自启：未恢复（开关关或上次已停止）"
+                return
+            if self._is_running():
+                self.autostart_note = "开机自启：服务已在运行"
+                return
+            self.autostart_note = f"开机自启：正在恢复启动（第{attempt}次）…"
+            decky.logger.info("Autostart: restoring Lumine (attempt %s)", attempt)
+            try:
+                result = self._start_sync()
+            except Exception as exc:
+                result = {"ok": False, "error": str(exc)}
+            if result.get("ok"):
+                self.autostart_note = "开机自启：已自动恢复启动"
+                decky.logger.info("Autostart: Lumine restored")
+                return
+            self.last_error = str(result.get("error") or "自动启动失败")
+            self.autostart_note = f"开机自启：第{attempt}次恢复失败：{self.last_error}"
+            decky.logger.error("Autostart attempt %s failed: %s", attempt, self.last_error)
+            if attempt < 3:
+                time.sleep(10)
+        self.autostart_note += "（下次开机再试，也可手动启动）"
+
     async def _main(self) -> None:
         self._ensure_layout()
         try:
@@ -170,8 +236,18 @@ class Plugin:
         except Exception as exc:
             self.last_error = str(exc)
             decky.logger.error("Lumine Decky initialization failed: %s", exc)
+        settings = self._load_plugin_settings()
+        if settings["autostart"] and settings["last_running"]:
+            self.autostart_note = "开机自启：正在恢复启动…"
+            self._autostart_task = asyncio.create_task(
+                asyncio.to_thread(self._maybe_autostart_sync))
+        elif settings["autostart"]:
+            self.autostart_note = "开机自启：开，上次已停止，本次不自动启动"
 
     async def _unload(self) -> None:
+        self._unloading = True
+        if self._autostart_task and not self._autostart_task.done():
+            self._autostart_task.cancel()
         try:
             await asyncio.to_thread(self._stop_sync)
         except Exception as exc:
@@ -402,6 +478,10 @@ class Plugin:
         return "; ".join(notes)
 
     def _start_sync(self) -> Dict[str, Any]:
+        with self._service_lock:
+            return self._start_sync_locked()
+
+    def _start_sync_locked(self) -> Dict[str, Any]:
         self._ensure_layout()
         if self._is_running():
             return {"ok": True, "running": True, "message": "Lumine 已在运行"}
@@ -428,6 +508,10 @@ class Plugin:
         return {"ok": True, "running": True, "message": f"Lumine 已启动（SniShaper TUN）；{ca_note}"}
 
     def _stop_sync(self) -> Dict[str, Any]:
+        with self._service_lock:
+            return self._stop_sync_locked()
+
+    def _stop_sync_locked(self) -> Dict[str, Any]:
         try:
             self._snishaper("tun", "off", timeout=30)
         except Exception:
@@ -461,6 +545,9 @@ class Plugin:
                 "tun_device_available": os.path.exists("/dev/net/tun"),
                 "cap_net_admin": self._cap_net_admin_available(),
                 "error": self.last_error,
+                "autostart": self._load_plugin_settings()["autostart"],
+                "last_running": self._load_plugin_settings()["last_running"],
+                "autostart_note": self.autostart_note,
                 "log_tail": await asyncio.to_thread(self._read_log_tail),
             }
         except Exception as exc:
@@ -472,16 +559,40 @@ class Plugin:
             result = await asyncio.to_thread(self._start_sync)
             if not result.get("ok"):
                 self.last_error = result.get("error", "启动失败")
+            self._record_service_state(bool(result.get("ok") and result.get("running")))
             return result
         except Exception as exc:
             self.last_error = str(exc)
+            self._record_service_state(False)
             return {"ok": False, "running": False, "error": self.last_error}
 
     async def stop_vpn(self) -> Dict[str, Any]:
         try:
             result = await asyncio.to_thread(self._stop_sync)
             self.last_error = ""
+            self._record_service_state(bool(result.get("running")))
             return result
+        except Exception as exc:
+            self.last_error = str(exc)
+            running = self._is_running()
+            self._record_service_state(running)
+            return {"ok": False, "running": running, "error": self.last_error}
+
+    async def set_autostart(self, enabled: bool) -> Dict[str, Any]:
+        try:
+            running = await asyncio.to_thread(self._is_running)
+            # Snapshot current state too: enabling while running means
+            # next boot restores; enabling while stopped waits for the
+            # next manual start to be remembered.
+            self._save_plugin_settings(autostart=bool(enabled), last_running=running)
+            if enabled:
+                message = ("开机自启已开：当前运行中，下次开机自动恢复"
+                           if running else
+                           "开机自启已开：当前已停止，手动启动后下次开机自动恢复")
+            else:
+                message = "开机自启已关：开机不再自动启动"
+            self.autostart_note = message
+            return {"ok": True, "running": running, "message": message}
         except Exception as exc:
             self.last_error = str(exc)
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
@@ -490,7 +601,7 @@ class Plugin:
     def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.19", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": "Lumine-Decky/0.1.20", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
@@ -531,7 +642,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.19"},
+            headers={"User-Agent": "Lumine-Decky/0.1.20"},
         )
         try:
             with urllib.request.urlopen(
@@ -587,7 +698,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.19", "Connection": "close"},
+                headers={"User-Agent": "Lumine-Decky/0.1.20", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
@@ -830,8 +941,12 @@ class Plugin:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, start_new_session=True,
         )
+        settings = self._load_plugin_settings()
+        restore = was_running and settings["autostart"]
         return {"ok": True, "running": False,
-                "message": f"已升级到 v{latest}，正在重启插件；重启后请重新启动 Lumine"}
+                "message": f"已升级到 v{latest}，正在重启插件；"
+                           + ("开机自启开着，重启后自动恢复 Lumine" if restore
+                              else "重启后请重新启动 Lumine")}
 
     async def upgrade_plugin(self) -> Dict[str, Any]:
         try:

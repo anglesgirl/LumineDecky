@@ -1,4 +1,4 @@
-import { ButtonItem, PanelSection, PanelSectionRow } from "@decky/ui";
+import { ButtonItem, PanelSection, PanelSectionRow, ToggleField } from "@decky/ui";
 import { callable, definePlugin } from "@decky/api";
 import { Component, useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -14,6 +14,9 @@ type Status = {
   tun_device_available?: boolean;
   cap_net_admin?: boolean | null;
   error?: string;
+  autostart?: boolean;
+  last_running?: boolean;
+  autostart_note?: string;
   log_tail?: string;
 };
 
@@ -30,6 +33,7 @@ const stopVpn = callable<[], ActionResult>("stop_vpn");
 const updateConfig = callable<[], ActionResult>("update_config");
 const diagnoseNetwork = callable<[], ActionResult>("diagnose_network");
 const upgradePlugin = callable<[], ActionResult>("upgrade_plugin");
+const setAutostart = callable<[boolean], ActionResult>("set_autostart");
 
 const textStyle = {
   width: "100%",
@@ -89,6 +93,15 @@ function Content() {
         >
           {busy ? "处理中…" : status.running ? "停止 Lumine" : "启动 Lumine"}
         </ButtonItem>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <ToggleField
+          label="开机自启"
+          description="记住上次状态：上次运行中则开机自动启动，手动停止后不再自动"
+          checked={!!status.autostart}
+          disabled={busy}
+          onChange={(checked) => void runAction(() => setAutostart(checked))}
+        />
       </PanelSectionRow>
       <PanelSectionRow>
         <ButtonItem
@@ -162,6 +175,9 @@ function Content() {
             SniShaper Linux 核心 + TUN 网关，规则用其自带站点组；
             更新配置把安卓 Gateway DoH 注入 DNS 节点。
           </div>
+          {status.autostart_note ? (
+            <div style={{ marginTop: 8, opacity: 0.8 }}>{status.autostart_note}</div>
+          ) : null}
           {notice ? <div style={{ marginTop: 8 }}>{notice}</div> : null}
           {status.error ? (
             <div style={{ marginTop: 8, color: "#ff8a8a" }}>{status.error}</div>
