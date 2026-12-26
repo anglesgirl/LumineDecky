@@ -805,6 +805,8 @@ class Plugin:
         targets = (
             ("Steam 社区", "steamcommunity.com", "/app/850170"),
             ("Steam 静态资源", "community.akamai.steamstatic.com", "/"),
+            ("GitHub", "github.com", "/"),
+            ("YouTube", "www.youtube.com", "/"),
             ("Wikipedia", "wikipedia.org", "/"),
             ("itdog", "www.itdog.cn", "/"),
         )

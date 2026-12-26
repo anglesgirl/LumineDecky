@@ -160,7 +160,7 @@ function Content() {
           disabled={busy || !status.running}
           onClick={() => void runAction(diagnoseNetwork)}
         >
-          {busy ? "处理中…" : "对照诊断（3站点）"}
+          {busy ? "处理中…" : "对照诊断（6站点）"}
         </ButtonItem>
       </PanelSectionRow>
       <PanelSectionRow>

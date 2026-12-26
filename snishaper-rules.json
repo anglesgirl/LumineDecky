@@ -76,24 +76,16 @@
   {
    "id": "sg-1771319670672-10",
    "name": "api.github.com",
-   "mode": "mitm",
-   "sni_fake": "api-github-com.mapped",
+   "mode": "tls-rf",
    "domains": [
     "api.github.com",
     "lfs.github.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "*.github.com",
-     "github.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.205.243.168",
    "nat64_enabled": false
   },
   {
@@ -409,8 +401,7 @@
   {
    "id": "sg-1771319670672-25",
    "name": "central.github.com",
-   "mode": "mitm",
-   "sni_fake": "centr.map",
+   "mode": "tls-rf",
    "domains": [
     "central.github.com",
     "classroom.github.com",
@@ -419,22 +410,15 @@
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "actions.githubusercontent.com",
-     "*.actions.githubusercontent.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.27.177.113",
    "nat64_enabled": false
   },
   {
    "id": "sg-1771319670672-27",
    "name": "community.github.com",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "community.github.com",
     "copilot.github.com",
@@ -443,16 +427,9 @@
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "*.github.com",
-     "github.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "140.82.114.17",
    "nat64_enabled": false
   },
   {
@@ -512,8 +489,7 @@
   {
    "id": "sg-1771319670672-32",
    "name": "docs",
-   "mode": "mitm",
-   "sni_fake": "docs-github-com.mapped",
+   "mode": "tls-rf",
    "domains": [
     "docs.github.com",
     "githubassets.com",
@@ -521,17 +497,9 @@
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "*.githubassets.com",
-     "githubassets.com",
-     "*.githubusercontent.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "185.199.110.154",
    "nat64_enabled": false
   },
   {
@@ -736,9 +704,7 @@
   {
    "id": "sg-1771319670672-48",
    "name": "youtube",
-   "mode": "mitm",
-   "dns_mode": "prefer_ipv6",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "domains": [
     "gdata.youtube.com",
     "ggpht.com",
@@ -749,26 +715,21 @@
     "youtube-nocookie.com",
     "youtube.com",
     "ytimg.com",
-    "signaler-pa.clients6.google.com"
+    "signaler-pa.clients6.google.com",
+    "youtubei.googleapis.com",
+    "play.google.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "google.cn"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "47.102.115.14",
    "nat64_enabled": false
   },
   {
    "id": "sg-1771319670672-50",
    "name": "gemini.google.com",
-   "mode": "mitm",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "sni_policy": "fake",
    "domains": [
     "gemini.google.com",
@@ -776,38 +737,24 @@
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "google.cn"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "47.102.115.14",
    "nat64_enabled": false
   },
   {
    "id": "sg-1771319670672-52",
    "name": "github.com",
-   "mode": "mitm",
-   "sni_fake": "gist-github-com.mapped",
+   "mode": "tls-rf",
    "domains": [
     "gist.github.com",
     "github.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "github.com",
-     "www.github.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.27.177.113",
    "nat64_enabled": false
   },
   {
@@ -1297,7 +1244,11 @@
    "name": "store.steampowered.com",
    "mode": "tls-rf",
    "domains": [
-    "store.steampowered.com"
+    "store.steampowered.com",
+    "api.steampowered.com",
+    "login.steampowered.com",
+    "help.steampowered.com",
+    "media.steampowered.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
@@ -1677,8 +1628,7 @@
   {
    "id": "sg-1771319670676-mitm-google",
    "name": "google.com",
-   "mode": "mitm",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "domains": [
     "google.com",
     "google.com.*",
@@ -1722,15 +1672,9 @@
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "google.cn"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "47.102.115.14",
    "nat64_enabled": false
   },
   {
@@ -1784,16 +1728,14 @@
    "name": "steam资源",
    "mode": "tls-rf",
    "domains": [
-    "community.steamstatic.com"
+    "steamstatic.com",
+    "steamusercontent.com",
+    "steamcdn-a.akamaihd.net",
+    "steamuserimages-a.akamaihd.net"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "t.sni-820-default.ssl.fastly.net"
-    ]
-   },
+   "cert_verify": {},
    "website": "steam",
    "enabled": true,
    "nat64_enabled": false
@@ -1859,45 +1801,29 @@
   {
    "id": "sg-manual-uploads-github",
    "name": "uploads.github.com",
-   "mode": "mitm",
-   "sni_fake": "uploads-github-com.mapped",
+   "mode": "tls-rf",
    "domains": [
     "uploads.github.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "githubusercontent.com",
-     "*.githubusercontent.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.27.177.113",
    "nat64_enabled": false
   },
   {
    "id": "sg-manual-alive-github",
    "name": "alive.github.com",
-   "mode": "mitm",
-   "sni_fake": "alive-github-com.mapped",
+   "mode": "tls-rf",
    "domains": [
     "alive.github.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "*.github.com",
-     "github.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.27.177.113",
    "nat64_enabled": false
   },
   {
@@ -1985,42 +1911,31 @@
   {
    "id": "1774755148574888600",
    "name": "android",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "android.com",
     "androidify.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "chain_only",
-    "allow_unknown_authority": true
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "64.233.188.102",
    "nat64_enabled": false
   },
   {
    "id": "1774756254331082900",
    "name": "googleapi",
-   "mode": "mitm",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "domains": [
     "googleapis.com",
     "gstatic.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "google.cn"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "47.102.115.14",
    "nat64_enabled": false
   },
   {
@@ -2134,20 +2049,13 @@
   {
    "id": "1775733151073116400",
    "name": "googlevideo",
-   "mode": "mitm",
-   "dns_mode": "prefer_ipv6",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "domains": [
     "googlevideo.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_suffixes",
-    "suffixes": [
-     ".youtube.com"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
    "nat64_enabled": false
@@ -3058,7 +2966,7 @@
   {
    "id": "1778683233214430600",
    "name": "avatars",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "avatars.githubusercontent.com",
     "camo.githubusercontent.com",
@@ -3078,7 +2986,6 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "185.199.108.133",
    "nat64_enabled": false
   },
   {
@@ -3122,7 +3029,7 @@
   {
    "id": "1778742699505842800",
    "name": "private",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "private-user-images.githubusercontent.com"
    ],
@@ -3131,7 +3038,6 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "185.199.108.133",
    "nat64_enabled": false
   },
   {
@@ -3201,22 +3107,15 @@
   {
    "id": "1779679710086389000",
    "name": "antigravity",
-   "mode": "mitm",
-   "sni_fake": "g.cn",
+   "mode": "tls-rf",
    "domains": [
     "cloudcode-pa.googleapis.com"
    ],
    "ech_enabled": false,
    "use_cf_pool": false,
-   "cert_verify": {
-    "mode": "allow_names",
-    "names": [
-     "google.cn"
-    ]
-   },
+   "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "47.102.115.14",
    "nat64_enabled": false
   },
   {
@@ -3290,7 +3189,7 @@
   {
    "id": "1780805939763197900",
    "name": "kstatic",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "kstatic.googleusercontent.com"
    ],
@@ -3299,7 +3198,6 @@
    "cert_verify": {},
    "website": "google",
    "enabled": true,
-   "upstream": "35.241.11.240",
    "nat64_enabled": false
   },
   {
@@ -4261,7 +4159,7 @@
   {
    "id": "sg-github-services",
    "name": "services.github.com",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "services.github.com"
    ],
@@ -4270,13 +4168,12 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "140.82.113.18",
    "nat64_enabled": false
   },
   {
    "id": "sg-github-codeload",
    "name": "codeload.github.com",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "codeload.github.com"
    ],
@@ -4285,13 +4182,12 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "20.205.243.165",
    "nat64_enabled": false
   },
   {
    "id": "sg-github-support",
    "name": "support.github.com",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "support.github.com",
     "resources.github.com"
@@ -4301,13 +4197,12 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "185.199.108.133",
    "nat64_enabled": false
   },
   {
    "id": "sg-github-objects-origin",
    "name": "objects-origin.githubusercontent.com",
-   "mode": "mitm",
+   "mode": "tls-rf",
    "domains": [
     "objects-origin.githubusercontent.com"
    ],
@@ -4316,7 +4211,6 @@
    "cert_verify": {},
    "website": "github",
    "enabled": true,
-   "upstream": "140.82.113.22",
    "nat64_enabled": false
   }
  ],
