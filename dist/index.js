@@ -89,6 +89,7 @@ const updateConfig = callable("update_config");
 const diagnoseNetwork = callable("diagnose_network");
 const upgradePlugin = callable("upgrade_plugin");
 const setAutostart = callable("set_autostart");
+const getUpgradeProgress = callable("get_upgrade_progress");
 const textStyle = {
     width: "100%",
     maxWidth: "100%",
@@ -103,6 +104,8 @@ function Content() {
     const [status, setStatus] = SP_REACT.useState({ ok: false, running: false });
     const [busy, setBusy] = SP_REACT.useState(false);
     const [notice, setNotice] = SP_REACT.useState("");
+    const [progress, setProgress] = SP_REACT.useState(null);
+    const [upgrading, setUpgrading] = SP_REACT.useState(false);
     const refresh = SP_REACT.useCallback(async () => {
         try {
             setStatus(await getStatus());
@@ -133,7 +136,55 @@ function Content() {
             setBusy(false);
         }
     };
-    return (SP_JSX.jsxs(DFL.PanelSection, { title: "Lumine Linux", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runAction(status.running ? stopVpn : startVpn), children: busy ? "处理中…" : status.running ? "停止 Lumine" : "启动 Lumine" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "\u5F00\u673A\u81EA\u542F", description: "\u8BB0\u4F4F\u4E0A\u6B21\u72B6\u6001\uFF1A\u4E0A\u6B21\u8FD0\u884C\u4E2D\u5219\u5F00\u673A\u81EA\u52A8\u542F\u52A8\uFF0C\u624B\u52A8\u505C\u6B62\u540E\u4E0D\u518D\u81EA\u52A8", checked: !!status.autostart, disabled: busy, onChange: (checked) => void runAction(() => setAutostart(checked)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runAction(updateConfig), children: busy ? "处理中…" : "更新并检查规则" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy || !status.running, onClick: () => void runAction(diagnoseNetwork), children: busy ? "处理中…" : "对照诊断（3站点）" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runAction(upgradePlugin), children: busy ? "处理中…" : "检查插件更新" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: textStyle, children: [SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u72B6\u6001\uFF1A" }), status.running ? "运行中" : "已停止"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u6838\u5FC3\uFF1A" }), status.version ?? "SniShaper"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u63D2\u4EF6\uFF1A" }), "v", status.plugin_version ?? "?"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u914D\u7F6E\uFF1A" }), status.config_updated ?? "尚未读取"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u540E\u53F0\u6743\u9650\uFF1A" }), status.backend_uid === undefined
+    const runUpgrade = async () => {
+        setBusy(true);
+        setUpgrading(true);
+        setNotice("");
+        setProgress({ active: true, percent: 0, phase: "检查更新" });
+        const timer = window.setInterval(() => {
+            getUpgradeProgress()
+                .then((value) => setProgress(value))
+                .catch(() => undefined);
+        }, 500);
+        try {
+            const result = await upgradePlugin();
+            setNotice(result.ok
+                ? (result.message ?? "完成") + (result.note ?? "")
+                : (result.error ?? "操作失败"));
+            await refresh();
+        }
+        catch (error) {
+            setNotice(String(error));
+        }
+        finally {
+            window.clearInterval(timer);
+            try {
+                setProgress(await getUpgradeProgress());
+            }
+            catch {
+                setProgress(null);
+            }
+            setUpgrading(false);
+            setBusy(false);
+        }
+    };
+    return (SP_JSX.jsxs(DFL.PanelSection, { title: "Lumine Linux", children: [SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runAction(status.running ? stopVpn : startVpn), children: busy ? "处理中…" : status.running ? "停止 Lumine" : "启动 Lumine" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ToggleField, { label: "\u5F00\u673A\u81EA\u542F", description: "\u8BB0\u4F4F\u4E0A\u6B21\u72B6\u6001\uFF1A\u4E0A\u6B21\u8FD0\u884C\u4E2D\u5219\u5F00\u673A\u81EA\u52A8\u542F\u52A8\uFF0C\u624B\u52A8\u505C\u6B62\u540E\u4E0D\u518D\u81EA\u52A8", checked: !!status.autostart, disabled: busy, onChange: (checked) => void runAction(() => setAutostart(checked)) }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runAction(updateConfig), children: busy ? "处理中…" : "更新并检查规则" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy || !status.running, onClick: () => void runAction(diagnoseNetwork), children: busy ? "处理中…" : "对照诊断（3站点）" }) }), SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsx(DFL.ButtonItem, { layout: "below", disabled: busy, onClick: () => void runUpgrade(), children: upgrading
+                        ? `升级中 ${progress?.percent ?? 0}%`
+                        : busy
+                            ? "处理中…"
+                            : "检查插件更新" }) }), progress && (upgrading || progress.percent > 0) ? (SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: textStyle, children: [SP_JSX.jsx("div", { style: {
+                                width: "100%",
+                                height: 10,
+                                borderRadius: 5,
+                                background: "rgba(255,255,255,0.15)",
+                                overflow: "hidden",
+                            }, children: SP_JSX.jsx("div", { style: {
+                                    width: `${Math.max(0, Math.min(100, progress.percent))}%`,
+                                    height: "100%",
+                                    borderRadius: 5,
+                                    background: "#4caf7d",
+                                    transition: "width 0.3s ease",
+                                } }) }), SP_JSX.jsxs("div", { style: { marginTop: 6 }, children: [progress.phase, " ", progress.percent, "%", progress.detail ? ` · ${progress.detail}` : ""] })] }) })) : null, SP_JSX.jsx(DFL.PanelSectionRow, { children: SP_JSX.jsxs("div", { style: textStyle, children: [SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u72B6\u6001\uFF1A" }), status.running ? "运行中" : "已停止"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u6838\u5FC3\uFF1A" }), status.version ?? "SniShaper"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u63D2\u4EF6\uFF1A" }), "v", status.plugin_version ?? "?"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u914D\u7F6E\uFF1A" }), status.config_updated ?? "尚未读取"] }), SP_JSX.jsxs("div", { children: [SP_JSX.jsx("b", { children: "\u540E\u53F0\u6743\u9650\uFF1A" }), status.backend_uid === undefined
                                     ? "未知"
                                     : status.backend_uid === 0
                                         ? "root (UID 0)"

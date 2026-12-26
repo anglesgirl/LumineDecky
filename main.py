@@ -26,7 +26,7 @@ import decky
 
 
 PLUGIN_ID = "lumine-decky"
-PLUGIN_VERSION = "0.1.21"
+PLUGIN_VERSION = "0.1.22"
 # The mirror (EdgeOne) can serve a stale cached manifest from one URL
 # while another URL is already fresh, and cache-busting query strings /
 # no-cache headers do not bypass it. So check several manifest sources
@@ -128,6 +128,7 @@ class Plugin:
         self._autostart_task: Optional[asyncio.Task] = None
         self._unloading = False
         self.autostart_note = ""
+        self.upgrade_progress: Dict[str, Any] = {"active": False, "percent": 0, "phase": "", "detail": ""}
         self._ensure_layout()
 
     def _ensure_layout(self) -> None:
@@ -168,9 +169,14 @@ class Plugin:
         with tarfile.open(fileobj=io.BytesIO(data)) as tf:
             member = next(m for m in tf.getmembers() if m.isfile() and os.path.basename(m.name) == "snishaper")
             src = tf.extractfile(member)
-            with open(self.binary_path, "wb") as out:
+            tmp_path = self.binary_path + f".tmp-{os.getpid()}"
+            with open(tmp_path, "wb") as out:
                 shutil.copyfileobj(src, out)
-        os.chmod(self.binary_path, 0o755)
+            os.chmod(tmp_path, 0o755)
+            # Rename over the target: replacing a running executable by
+            # truncating it in place raises ETXTBSY (Errno 26); rename
+            # swaps the directory entry and the old inode keeps running.
+            os.replace(tmp_path, self.binary_path)
 
     def _load_plugin_settings(self) -> Dict[str, Any]:
         try:
@@ -517,6 +523,45 @@ class Plugin:
         with self._service_lock:
             return self._stop_sync_locked()
 
+    def _core_pids(self) -> List[int]:
+        """PIDs still executing our snishaper binary (incl. orphans whose
+        daemon outlived `snishaper stop` -- those held bin/snishaper and
+        made upgrade fail with Errno 26 Text file busy)."""
+        pids: List[int] = []
+        try:
+            entries = os.listdir("/proc")
+        except OSError:
+            return pids
+        for entry in entries:
+            if not entry.isdigit() or int(entry) == os.getpid():
+                continue
+            try:
+                exe = os.readlink(f"/proc/{entry}/exe")
+            except OSError:
+                continue
+            if exe == self.binary_path or exe == self.binary_path + " (deleted)":
+                pids.append(int(entry))
+        return pids
+
+    def _kill_core_residual(self, timeout: float = 8.0) -> List[int]:
+        """SIGTERM then SIGKILL any core process left after `stop`, and
+        wait until they are really gone. Returns remaining PIDs."""
+        for sig, wait in ((signal.SIGTERM, timeout / 2), (signal.SIGKILL, timeout / 2)):
+            pids = self._core_pids()
+            if not pids:
+                return []
+            for pid in pids:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline:
+                if not self._core_pids():
+                    return []
+                time.sleep(0.2)
+        return self._core_pids()
+
     def _stop_sync_locked(self) -> Dict[str, Any]:
         try:
             self._snishaper("tun", "off", timeout=30)
@@ -526,6 +571,10 @@ class Plugin:
             self._snishaper("stop", timeout=30)
         except Exception:
             pass
+        remaining = self._kill_core_residual()
+        if remaining:
+            self.last_error = f"SniShaper 进程未停干净（PID {remaining}）"
+            return {"ok": False, "running": True, "error": self.last_error}
         return {"ok": True, "running": False, "message": "Lumine 已停止"}
 
     def _read_log_tail(self, limit: int = 18) -> str:
@@ -554,6 +603,7 @@ class Plugin:
                 "autostart": self._load_plugin_settings()["autostart"],
                 "last_running": self._load_plugin_settings()["last_running"],
                 "autostart_note": self.autostart_note,
+                "upgrade_progress": dict(self.upgrade_progress),
                 "log_tail": await asyncio.to_thread(self._read_log_tail),
             }
         except Exception as exc:
@@ -604,21 +654,44 @@ class Plugin:
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
 
     @staticmethod
-    def _download(url: str, limit: int = 8_000_000, timeout: int = 25) -> bytes:
+    def _download(url: str, limit: int = 8_000_000, timeout: int = 25,
+                  progress=None) -> bytes:
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.21", "Accept": "application/json, application/octet-stream, */*"},
+            headers={"User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}", "Accept": "application/json, application/octet-stream, */*"},
         )
         try:
             with urllib.request.urlopen(
                 request, timeout=timeout, context=_ssl_context()
             ) as response:
-                data = response.read(limit + 1)
+                total = int(response.headers.get("Content-Length") or 0)
+                chunks: List[bytes] = []
+                done = 0
+                while True:
+                    chunk = response.read(262144)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    done += len(chunk)
+                    if done > limit:
+                        raise RuntimeError("下载文件超过大小限制")
+                    if progress:
+                        progress(done, total)
+                data = b"".join(chunks)
+        except RuntimeError:
+            raise
         except Exception as exc:
             raise RuntimeError(f"HTTPS 请求失败 [{url}]：{exc}") from exc
-        if len(data) > limit:
-            raise RuntimeError("下载文件超过大小限制")
         return data
+
+    def _set_progress(self, percent: int, phase: str, detail: str = "",
+                      active: bool = True) -> None:
+        self.upgrade_progress = {"active": active,
+                                 "percent": max(0, min(100, int(percent))),
+                                 "phase": phase, "detail": detail}
+
+    async def get_upgrade_progress(self) -> Dict[str, Any]:
+        return dict(self.upgrade_progress)
 
     def _download_config_source(self) -> Tuple[bytes, str, List[str]]:
         errors: List[str] = []
@@ -648,7 +721,7 @@ class Plugin:
         started = time.monotonic()
         request = urllib.request.Request(
             url,
-            headers={"User-Agent": "Lumine-Decky/0.1.21"},
+            headers={"User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}"},
         )
         try:
             with urllib.request.urlopen(
@@ -704,7 +777,7 @@ class Plugin:
             connection.request(
                 "GET",
                 path,
-                headers={"User-Agent": "Lumine-Decky/0.1.21", "Connection": "close"},
+                headers={"User-Agent": f"Lumine-Decky/{PLUGIN_VERSION}", "Connection": "close"},
             )
             response = connection.getresponse()
             response.read(512)
@@ -871,6 +944,7 @@ class Plugin:
         return tuple(parts)
 
     def _upgrade_plugin_sync(self) -> Dict[str, Any]:
+        self._set_progress(5, "检查更新")
         manifest = None
         errors: List[str] = []
         for url in UPDATE_MANIFEST_URLS:
@@ -898,13 +972,23 @@ class Plugin:
             raise RuntimeError("检查插件更新失败：\n" + "\n".join(errors))
         latest = str(manifest.get("version", "")).strip()
         if not latest or self._version_tuple(latest) <= self._version_tuple(PLUGIN_VERSION):
+            self._set_progress(100, "已是最新版", active=False)
             return {"ok": True, "running": self._is_running(),
                     "message": f"插件已是最新版 v{PLUGIN_VERSION}（清单 v{latest or '?'}）"}
         zip_url = str(manifest.get("zip_url", "")).strip()
         parsed = urllib.parse.urlparse(zip_url)
         if parsed.scheme != "https" or parsed.hostname not in ("gh.anglesya.win", "github.com"):
             raise RuntimeError(f"更新包地址不可信：{zip_url}")
-        data = self._download(zip_url, limit=80_000_000, timeout=180)
+        self._set_progress(10, f"下载 v{latest}")
+        def _dl_progress(done: int, total: int) -> None:
+            if total > 0:
+                self._set_progress(10 + int(60 * done / total), f"下载 v{latest}",
+                                   f"{done / 1048576:.1f} / {total / 1048576:.1f} MB")
+            else:
+                self._set_progress(10, f"下载 v{latest}", f"{done / 1048576:.1f} MB")
+        data = self._download(zip_url, limit=80_000_000, timeout=180,
+                              progress=_dl_progress)
+        self._set_progress(75, "校验并解压更新包")
         expected_sha = str(manifest.get("sha256", "")).strip().lower()
         if expected_sha and hashlib.sha256(data).hexdigest() != expected_sha:
             raise RuntimeError("更新包 SHA256 校验失败，已放弃升级")
@@ -936,24 +1020,40 @@ class Plugin:
             if str(json.load(handle).get("version", "")) != latest:
                 raise RuntimeError("更新包版本号与清单不一致，已放弃升级")
         was_running = self._is_running()
-        if was_running:
-            self._stop_sync()
+        self._set_progress(85, "停止 Lumine 核心")
+        # Always stop, even if status says stopped: an orphaned daemon
+        # can outlive `snishaper stop` while _is_running() reads False,
+        # and it keeps bin/snishaper busy (Errno 26 on upgrade).
+        self._stop_sync()
         backup = os.path.join(self.runtime_dir, f"plugin-backup-{PLUGIN_VERSION}")
         if os.path.isdir(backup):
             shutil.rmtree(backup)
         shutil.copytree(self.plugin_dir, backup,
                         ignore=shutil.ignore_patterns("__pycache__"))
+        install_files = []
         for dirpath, _dirnames, filenames in os.walk(root):
             rel = os.path.relpath(dirpath, root)
             dest_dir = self.plugin_dir if rel == "." else os.path.join(self.plugin_dir, rel)
             os.makedirs(dest_dir, exist_ok=True)
             for filename in filenames:
-                src_file = os.path.join(dirpath, filename)
-                dst_file = os.path.join(dest_dir, filename)
-                shutil.copy2(src_file, dst_file)
-                if os.access(src_file, os.X_OK):
-                    os.chmod(dst_file, 0o755)
+                install_files.append((os.path.join(dirpath, filename),
+                                      os.path.join(dest_dir, filename)))
+        for index, (src_file, dst_file) in enumerate(install_files):
+            self._set_progress(90 + int(8 * index / max(1, len(install_files))),
+                               "安装新版文件",
+                               f"{index + 1}/{len(install_files)} {os.path.basename(dst_file)}")
+            # Copy to a temp file in the same directory and rename over
+            # the target. Truncating a running executable in place
+            # (shutil.copy2) raises Errno 26 Text file busy; rename
+            # replaces the directory entry even while the old binary
+            # is still executing.
+            tmp_file = dst_file + f".lumine-tmp-{os.getpid()}"
+            shutil.copy2(src_file, tmp_file)
+            if os.access(src_file, os.X_OK):
+                os.chmod(tmp_file, 0o755)
+            os.replace(tmp_file, dst_file)
         shutil.rmtree(stage, ignore_errors=True)
+        self._set_progress(100, "升级完成，正在重启插件", active=False)
         # Restart Decky Loader so the new backend/frontend load; detached
         # because restarting the loader kills this very process.
         subprocess.Popen(
@@ -974,6 +1074,8 @@ class Plugin:
             return await asyncio.to_thread(self._upgrade_plugin_sync)
         except Exception as exc:
             self.last_error = str(exc)
+            self._set_progress(self.upgrade_progress.get("percent", 0),
+                               "升级失败", str(exc)[:200], active=False)
             return {"ok": False, "running": self._is_running(), "error": self.last_error}
 
 

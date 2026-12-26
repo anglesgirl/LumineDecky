@@ -34,6 +34,14 @@ const updateConfig = callable<[], ActionResult>("update_config");
 const diagnoseNetwork = callable<[], ActionResult>("diagnose_network");
 const upgradePlugin = callable<[], ActionResult>("upgrade_plugin");
 const setAutostart = callable<[boolean], ActionResult>("set_autostart");
+const getUpgradeProgress = callable<[], UpgradeProgress>("get_upgrade_progress");
+
+type UpgradeProgress = {
+  active: boolean;
+  percent: number;
+  phase: string;
+  detail?: string;
+};
 
 const textStyle = {
   width: "100%",
@@ -50,6 +58,8 @@ function Content() {
   const [status, setStatus] = useState<Status>({ ok: false, running: false });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [progress, setProgress] = useState<UpgradeProgress | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -79,6 +89,38 @@ function Content() {
     } catch (error) {
       setNotice(String(error));
     } finally {
+      setBusy(false);
+    }
+  };
+
+  const runUpgrade = async () => {
+    setBusy(true);
+    setUpgrading(true);
+    setNotice("");
+    setProgress({ active: true, percent: 0, phase: "检查更新" });
+    const timer = window.setInterval(() => {
+      getUpgradeProgress()
+        .then((value) => setProgress(value))
+        .catch(() => undefined);
+    }, 500);
+    try {
+      const result = await upgradePlugin();
+      setNotice(
+        result.ok
+          ? (result.message ?? "完成") + (result.note ?? "")
+          : (result.error ?? "操作失败"),
+      );
+      await refresh();
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      window.clearInterval(timer);
+      try {
+        setProgress(await getUpgradeProgress());
+      } catch {
+        setProgress(null);
+      }
+      setUpgrading(false);
       setBusy(false);
     }
   };
@@ -125,11 +167,44 @@ function Content() {
         <ButtonItem
           layout="below"
           disabled={busy}
-          onClick={() => void runAction(upgradePlugin)}
+          onClick={() => void runUpgrade()}
         >
-          {busy ? "处理中…" : "检查插件更新"}
+          {upgrading
+            ? `升级中 ${progress?.percent ?? 0}%`
+            : busy
+              ? "处理中…"
+              : "检查插件更新"}
         </ButtonItem>
       </PanelSectionRow>
+      {progress && (upgrading || progress.percent > 0) ? (
+        <PanelSectionRow>
+          <div style={textStyle}>
+            <div
+              style={{
+                width: "100%",
+                height: 10,
+                borderRadius: 5,
+                background: "rgba(255,255,255,0.15)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.max(0, Math.min(100, progress.percent))}%`,
+                  height: "100%",
+                  borderRadius: 5,
+                  background: "#4caf7d",
+                  transition: "width 0.3s ease",
+                }}
+              />
+            </div>
+            <div style={{ marginTop: 6 }}>
+              {progress.phase} {progress.percent}%
+              {progress.detail ? ` · ${progress.detail}` : ""}
+            </div>
+          </div>
+        </PanelSectionRow>
+      ) : null}
       <PanelSectionRow>
         <div style={textStyle}>
           <div>
